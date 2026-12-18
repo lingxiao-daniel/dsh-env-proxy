@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Intranet environment proxy",
+    "description": "Local reverse proxy for intranet test environments: handles untrusted self-signed certificates, strict Origin allowlists and Secure cookies rejected over http. Enabled environments listen as soon as DSH boots or config is saved; ports are released after idle.",
+    "detail": "docs/DETAIL.md"
+  }
+}

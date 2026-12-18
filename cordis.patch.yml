@@ -1,0 +1,9 @@
+- insert:
+    - id: dsh-env-proxy
+      name: '@local/dsh-env-proxy'
+      config:
+        environments: []
+        idleMinutes: 5
+        # 首次启动且尚无配置文件时整包作为种子；生成后以此处为准的只有 dataDir：
+        # dataDir: D:/dsh-data/dsh-env-proxy
+        # token: change-me-to-a-long-random-string

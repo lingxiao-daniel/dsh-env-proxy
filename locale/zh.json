@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "内网环境代理",
+    "description": "为内网测试环境提供本地反向代理，统一解决自签名证书不被浏览器信任、后端限制 Origin、Secure Cookie 在 http 下被拒收三个问题。启用环境随 DSH 启动或保存后立即监听，空闲后自动释放端口。",
+    "detail": "docs/DETAIL.md"
+  }
+}
