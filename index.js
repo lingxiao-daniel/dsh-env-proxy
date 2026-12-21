@@ -144,6 +144,10 @@ class EnvRuntime {
     if (!env) throw new Error('环境配置无效')
     if (this.server) return this
 
+    // 关键：启动即视为「刚刚活跃」。若不重置 lastActive，运行池构造时记下的
+    // 时间一到点就被空闲回收（表现：点启动后 20 秒内自动停止）。
+    this.lastActive = Date.now()
+
     const isHttps = env.protocol === 'https'
     const transport = isHttps ? https : http
     this.origin = resolveOrigin(env)
@@ -371,7 +375,8 @@ class ProxyPool {
         rt.stop()
         this.runtimes.delete(name)
         const fresh = new EnvRuntime(raw, this.log)
-        if (wasRunning) { fresh.lastActive = rt.lastActive }
+        // 不继承旧的 lastActive：新 runtime 从「现在」起算空闲，
+        // 否则编辑配置后会沿用旧时间戳、立即被回收。
         this.runtimes.set(name, fresh)
         if (wasRunning) toStart.push(name)
       }
