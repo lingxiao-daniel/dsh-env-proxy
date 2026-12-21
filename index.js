@@ -59,7 +59,6 @@ function normalizeEnv(raw, index) {
     originMode: String(raw.originMode || 'auto'),
     originValue: String(raw.originValue || '').trim(),
     stripSecureCookie: raw.stripSecureCookie !== false,
-    autoStart: raw.autoStart === true,
   }
 }
 
@@ -115,9 +114,13 @@ function buildUpgradeHead(req, env, origin) {
 // ---------------------------------------------------------------- 单环境运行时
 
 class EnvRuntime {
-  constructor(raw, log) {
+  constructor(raw, log, settings) {
     this.env = normalizeEnv(raw, 0)
     this.log = log
+    // 运行策略读取器：{ keepListening, graceMs }
+    this.settings = typeof settings === 'function'
+      ? settings
+      : () => ({ keepListening: false, graceMs: 30000 })
     this.server = undefined
     this.agent = undefined
     this.origin = undefined
@@ -125,6 +128,9 @@ class EnvRuntime {
     this.lastActive = Date.now()
     this.error = undefined
     this.lines = []
+    // 浏览器侧的活动连接（用于判断“关掉页面后释放上游连接”）
+    this.conns = new Set()
+    this.releaseTimer = undefined
   }
 
   /** 归一化后的配置指纹，用于 rebuild 时判断“定义是否变化” */
@@ -139,6 +145,43 @@ class EnvRuntime {
   touch() { this.lastActive = Date.now() }
   idleMs() { return Date.now() - this.lastActive }
 
+  /**
+   * 惰性创建到上游的 Agent。上游连接可以被主动释放（见 releaseUpstream），
+   * 下一次请求时再按需重建，因此必须走这里而不是直接用 this.agent。
+   */
+  ensureAgent() {
+    if (this.agent) return this.agent
+    const env = this.env
+    this.agent = env.protocol === 'https'
+      ? new https.Agent({ rejectUnauthorized: env.verifyCert, servername: env.sni || undefined, keepAlive: true, maxSockets: 64 })
+      : new http.Agent({ keepAlive: true, maxSockets: 64 })
+    return this.agent
+  }
+
+  /**
+   * 浏览器侧最后一个连接关闭后，等待 graceMs 再释放上游连接。
+   * 宽限期用于容忍页面内跳转、短暂重连等正常的连接更替。
+   */
+  scheduleUpstreamRelease() {
+    if (!this.settings().keepListening) return
+    if (this.conns.size > 0) return
+    if (this.releaseTimer) return
+    const graceMs = Math.max(0, Number(this.settings().graceMs) || 0)
+    this.releaseTimer = setTimeout(() => {
+      this.releaseTimer = undefined
+      if (this.conns.size === 0) this.releaseUpstream()
+    }, graceMs)
+    if (this.releaseTimer.unref) this.releaseTimer.unref()
+  }
+
+  /** 释放到上游的 keep-alive 连接；端口保持监听（下次请求自动重连） */
+  releaseUpstream() {
+    if (!this.agent) return
+    try { this.agent.destroy() } catch (e) { /* ignore */ }
+    this.agent = undefined
+    this.push('已释放上游连接（浏览器已关闭）')
+  }
+
   async start() {
     const env = this.env
     if (!env) throw new Error('环境配置无效')
@@ -152,9 +195,7 @@ class EnvRuntime {
     const transport = isHttps ? https : http
     this.origin = resolveOrigin(env)
 
-    this.agent = isHttps
-      ? new https.Agent({ rejectUnauthorized: env.verifyCert, servername: env.sni || undefined, keepAlive: true, maxSockets: 64 })
-      : new http.Agent({ keepAlive: true, maxSockets: 64 })
+    this.ensureAgent()
 
     const localOrigin = `http://127.0.0.1:${env.listenPort}`
 
@@ -175,7 +216,7 @@ class EnvRuntime {
         else if (this.origin === 'none') delete headers.origin
 
         const opts = {
-          host: env.host, port: env.port, path: req.url, method: req.method, headers, agent: this.agent,
+          host: env.host, port: env.port, path: req.url, method: req.method, headers, agent: this.ensureAgent(),
         }
         if (isHttps) {
           opts.servername = env.sni || undefined
@@ -217,6 +258,17 @@ class EnvRuntime {
         if (body.length) preq.write(body)
         preq.end()
       })
+    })
+
+    // 追踪浏览器侧连接：全部断开后释放上游连接（端口继续监听）
+    server.on('connection', (socket) => {
+      this.conns.add(socket)
+      if (this.releaseTimer) { clearTimeout(this.releaseTimer); this.releaseTimer = undefined }
+      socket.on('close', () => {
+        this.conns.delete(socket)
+        this.scheduleUpstreamRelease()
+      })
+      socket.on('error', () => { try { socket.destroy() } catch (e) { /* ignore */ } })
     })
 
     server.on('upgrade', (req, socket, head) => {
@@ -267,6 +319,9 @@ class EnvRuntime {
   }
 
   stop() {
+    if (this.releaseTimer) { clearTimeout(this.releaseTimer); this.releaseTimer = undefined }
+    for (const s of this.conns) { try { s.destroy() } catch (e) { /* ignore */ } }
+    this.conns.clear()
     if (this.server) { try { this.server.close() } catch (e) { /* ignore */ } this.server = undefined }
     if (this.agent) { try { this.agent.destroy() } catch (e) { /* ignore */ } this.agent = undefined }
     this.push('已停止')
@@ -282,6 +337,9 @@ class EnvRuntime {
       upstream: `${e.protocol}://${e.host}:${e.port}`,
       origin: this.origin || resolveOrigin(e),
       running: Boolean(this.server),
+      // keepListening 模式下端口常驻、上游连接可释放，用 agent 是否存活表示
+      upstreamConnected: Boolean(this.agent),
+      liveConnections: this.conns.size,
       idleSeconds: Math.floor(this.idleMs() / 1000),
       error: this.error || null,
       logs: this.lines.slice(-10),
@@ -295,7 +353,13 @@ class ConfigStore {
   constructor(file, logger) {
     this.file = file
     this.logger = logger
-    this.data = { environments: [], idleMinutes: 5, controlPort: DEFAULT_CONTROL_PORT, token: '' }
+    this.data = {
+      environments: [], idleMinutes: 5, controlPort: DEFAULT_CONTROL_PORT, token: '',
+      // keepListening: 端口常驻（URL 永远可用）；浏览器全部断开后仅释放上游连接
+      keepListening: false,
+      // 关闭浏览器后等待多久释放上游连接（秒），容忍页面内跳转
+      graceSeconds: 30,
+    }
   }
 
   load() {
@@ -307,6 +371,10 @@ class ConfigStore {
           idleMinutes: Number.isFinite(Number(raw.idleMinutes)) && Number(raw.idleMinutes) >= 0 ? Number(raw.idleMinutes) : 5,
           controlPort: Number(raw.controlPort) > 0 ? Number(raw.controlPort) : DEFAULT_CONTROL_PORT,
           token: String(raw.token || ''),
+          keepListening: raw.keepListening === true,
+          graceSeconds: Number.isFinite(Number(raw.graceSeconds)) && Number(raw.graceSeconds) >= 0
+            ? Number(raw.graceSeconds)
+            : 30,
         }
       }
     } catch (e) {
@@ -337,6 +405,24 @@ class ProxyPool {
     this.timer = undefined
   }
 
+  /**
+   * 交给 EnvRuntime 的运行策略：keepListening 时端口常驻，
+   * 浏览器断开宽限期结束后只释放上游连接。
+   */
+  settings() {
+    const keepListening = this.store.data.keepListening === true
+    const graceSeconds = Number(this.store.data.graceSeconds)
+    return {
+      keepListening,
+      graceMs: (Number.isFinite(graceSeconds) && graceSeconds >= 0 ? graceSeconds : 30) * 1000,
+    }
+  }
+
+  /** 运行池构建策略读取器：绑定到本池的 settings() */
+  settingsReader() {
+    return () => this.settings()
+  }
+
   /** 空闲回收毫秒数；0 表示永不回收 */
   idleMs() {
     const m = Number(this.store.data.idleMinutes)
@@ -362,19 +448,21 @@ class ProxyPool {
     })
 
     const toStart = []
+    const settings = this.settingsReader()
     for (const [name, raw] of wanted) {
       const rt = this.runtimes.get(name)
       if (!rt) {
-        this.runtimes.set(name, new EnvRuntime(raw, this.log))
+        this.runtimes.set(name, new EnvRuntime(raw, this.log, settings))
         toStart.push(name)
         continue
       }
       const freshEnv = normalizeEnv(raw, defs.indexOf(raw))
+      // 策略变化（如切换端口常驻）也要重建 runtime，否则 keepListening 不生效
+     const wasRunning = Boolean(rt.server)
       if (rt.defKey() !== JSON.stringify(freshEnv)) {
-        const wasRunning = Boolean(rt.server)
         rt.stop()
         this.runtimes.delete(name)
-        const fresh = new EnvRuntime(raw, this.log)
+        const fresh = new EnvRuntime(raw, this.log, settings)
         // 不继承旧的 lastActive：新 runtime 从「现在」起算空闲，
         // 否则编辑配置后会沿用旧时间戳、立即被回收。
         this.runtimes.set(name, fresh)
@@ -393,6 +481,9 @@ class ProxyPool {
   armTimer() {
     if (this.timer) return
     this.timer = setInterval(() => {
+      const { keepListening } = this.settings()
+      // 端口常驻模式：端口不回收，仅由连接事件驱动的 releaseUpstream 释放上游连接
+      if (keepListening) return
       const limit = this.idleMs()
       if (!limit) return // 0 = 永不回收
       for (const rt of this.runtimes.values()) {
@@ -403,6 +494,30 @@ class ProxyPool {
       }
     }, 20000)
     if (this.timer.unref) this.timer.unref()
+  }
+
+  /**
+   * 切换端口常驻策略后重建 runtime（策略是在构造时绑定的）。
+   * 返回需要重新启动的环境名。
+   */
+  applyPolicyChange() {
+    const settings = this.settingsReader()
+    const defs = Array.isArray(this.store.data.environments) ? this.store.data.environments : []
+    const rawByName = new Map()
+    defs.forEach((raw, i) => {
+      const env = normalizeEnv(raw, i)
+      if (env && env.enabled && !rawByName.has(env.name)) rawByName.set(env.name, raw)
+    })
+    const toStart = []
+    for (const [name, rt] of [...this.runtimes]) {
+      const wasRunning = Boolean(rt.server)
+      const raw = rawByName.get(name)
+      if (!raw) continue
+      rt.stop()
+      this.runtimes.set(name, new EnvRuntime(raw, this.log, settings))
+      if (wasRunning) toStart.push(name)
+    }
+    return toStart
   }
 
   async ensure(name) {
@@ -588,9 +703,40 @@ function startControlServer(pool, store, log) {
           config: {
             idleMinutes: store.data.idleMinutes,
             controlPort: store.data.controlPort,
+            keepListening: store.data.keepListening === true,
+            graceSeconds: Number.isFinite(Number(store.data.graceSeconds)) ? Number(store.data.graceSeconds) : 30,
             tokenSet: hasToken,
             file: store.file,
           },
+        }, cors)
+        return
+      }
+
+      // 端口常驻策略：keepListening=true 时端口不回收，浏览器断开后仅释放上游连接
+      if (route === '/api/policy' && req.method === 'POST') {
+        const body = await readJson(req)
+        const next = {}
+        if (typeof body.keepListening === 'boolean') next.keepListening = body.keepListening
+        if (body.graceSeconds !== undefined) {
+          const g = Number(body.graceSeconds)
+          if (!Number.isFinite(g) || g < 0) {
+            sendJson(res, 400, { error: '宽限时间需为不小于 0 的秒数' }, cors)
+            return
+          }
+          next.graceSeconds = g
+        }
+        if (!Object.keys(next).length) {
+          sendJson(res, 400, { error: '缺少 keepListening 或 graceSeconds' }, cors)
+          return
+        }
+        store.save(next)
+        const toStart = pool.applyPolicyChange()
+        await pool.ensureMany(toStart)
+        sendJson(res, 200, {
+          ok: true,
+          keepListening: store.data.keepListening === true,
+          graceSeconds: store.data.graceSeconds,
+          started: toStart,
         }, cors)
         return
       }
@@ -747,6 +893,10 @@ export function apply(ctx, config) {
         : 5,
       controlPort: Number(config?.controlPort) > 0 ? Number(config?.controlPort) : DEFAULT_CONTROL_PORT,
       token: String(config?.token || ''),
+      keepListening: config?.keepListening === true,
+      graceSeconds: Number.isFinite(Number(config?.graceSeconds)) && Number(config?.graceSeconds) >= 0
+        ? Number(config?.graceSeconds)
+        : 30,
     })
   }
   store.load()
@@ -755,12 +905,15 @@ export function apply(ctx, config) {
   let control = undefined
 
   ctx.effect(() => {
-    // 启用中的环境在插件加载后立即开始监听（懒启动语义改为文档如实描述：
-    // 端口未被占用时浏览器根本无法触发启动，真正的“首次访问”必然 ECONNREFUSED）
+    // 端口常驻模式：启用中的环境全部常驻监听，URL 永远可用；
+    // 否则沿用「启用即监听 + 空闲回收」语义。
     const toStart = pool.rebuild()
     pool.armTimer()
     control = startControlServer(pool, store, logger)
-    pool.ensureMany(toStart).catch((e) => logger(`初始化失败：${e.message}`))
+    const initialStart = store.data.keepListening === true
+      ? [...pool.runtimes.keys()]
+      : toStart
+    pool.ensureMany(initialStart).catch((e) => logger(`初始化失败：${e.message}`))
     return () => {
       try { if (control) control.close() } catch (e) { /* ignore */ }
       pool.stopAll()

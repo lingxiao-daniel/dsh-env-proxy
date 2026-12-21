@@ -91,7 +91,7 @@ window.__ModuleLoader__.load({
         name: '', desc: '', listenPort: '',
         upstreamProtocol: 'https', upstreamHost: '', upstreamPort: '', sni: '',
         originMode: 'auto', originValue: '',
-        verifyCert: false, stripSecureCookie: true, autoStart: false, enabled: true,
+        verifyCert: false, stripSecureCookie: true, enabled: true,
       }
     }
 
@@ -197,7 +197,6 @@ window.__ModuleLoader__.load({
           originValue: draft.originValue.trim(),
           verifyCert: draft.verifyCert,
           stripSecureCookie: draft.stripSecureCookie,
-          autoStart: draft.autoStart,
           enabled: draft.enabled,
         }
 
@@ -247,7 +246,6 @@ window.__ModuleLoader__.load({
           originValue: '',
           verifyCert: false,
           stripSecureCookie: true,
-          autoStart: false,
           enabled: true,
         })
         // 从原始配置取完整字段
@@ -267,7 +265,6 @@ window.__ModuleLoader__.load({
             originValue: found.originValue || '',
             verifyCert: found.verifyCert === true,
             stripSecureCookie: found.stripSecureCookie !== false,
-            autoStart: found.autoStart === true,
             enabled: found.enabled !== false,
           })
         }).catch((e) => setMsg({ kind: 'err', text: e.message }))
@@ -277,9 +274,12 @@ window.__ModuleLoader__.load({
 
       const running = state.environments || []
       const idle = state.config && state.config.idleMinutes != null ? state.config.idleMinutes : 5
-      const idleHint = Number(idle) > 0
-        ? '空闲 ' + idle + ' 分钟自动停止'
-        : '不自动停止'
+      const keepListening = state.config && state.config.keepListening === true
+      const grace = state.config && state.config.graceSeconds != null ? state.config.graceSeconds : 30
+      const idleHint = keepListening
+        ? '端口常驻'
+        : (Number(idle) > 0 ? '空闲 ' + idle + ' 分钟自动停止' : '不自动停止')
+      const setPolicy = (next) => act('policy', () => post('/api/policy', next), '运行策略已更新')
 
       return h('div', { className: 'envpx-root' },
         // 头部：空闲回收 / 访问令牌 / 控制端口 / 刷新
@@ -287,21 +287,23 @@ window.__ModuleLoader__.load({
           h('div', { className: 'envpx-title' }, '内网环境代理'),
           h('div', { className: 'envpx-row' },
             h('span', { className: 'envpx-hint' }, idleHint),
-            h('input', {
-              className: 'envpx-input', style: { width: '58px' }, title: '空闲回收分钟数，0 = 永不回收',
-              value: String(idle),
-              onChange: (e) => {
-                const v = e.target.value.replace(/[^\d.]/g, '')
-                setState((s) => ({ ...s, config: { ...s.config, idleMinutes: v } }))
-              },
-              onBlur: () => {
-                const n = Number(idle)
-                const v = Number.isFinite(n) && n >= 0 ? n : 5
-                setState((s) => ({ ...s, config: { ...s.config, idleMinutes: v } }))
-                act('idle', () => post('/api/idle', { idleMinutes: v }), '空闲回收已更新')
-              },
-            }),
-            h('span', { className: 'envpx-hint' }, '分钟'),
+            keepListening
+              ? null
+              : h('input', {
+                  className: 'envpx-input', style: { width: '58px' }, title: '空闲回收分钟数，0 = 永不回收',
+                  value: String(idle),
+                  onChange: (e) => {
+                    const v = e.target.value.replace(/[^\d.]/g, '')
+                    setState((s) => ({ ...s, config: { ...s.config, idleMinutes: v } }))
+                  },
+                  onBlur: () => {
+                    const n = Number(idle)
+                    const v = Number.isFinite(n) && n >= 0 ? n : 5
+                    setState((s) => ({ ...s, config: { ...s.config, idleMinutes: v } }))
+                    act('idle', () => post('/api/idle', { idleMinutes: v }), '空闲回收已更新')
+                  },
+                }),
+            keepListening ? null : h('span', { className: 'envpx-hint' }, '分钟'),
             h('span', { className: 'envpx-hint' }, '令牌'),
             h('input', {
               type: 'password', className: 'envpx-input', style: { width: '130px' },
@@ -318,7 +320,36 @@ window.__ModuleLoader__.load({
             h('button', { className: 'envpx-btn', onClick: refresh, disabled: !!busy }, '刷新'))),
 
         h('div', { className: 'envpx-hint' },
-          '代理运行在 DSH 进程内。启用中的环境随 DSH 启动或保存后立即监听；空闲超时（可设为 0 关闭）自动释放端口。'),
+          keepListening
+            ? `端口常驻：输入 ${'http://127.0.0.1:<本地端口>/'} 永远可直接访问；关闭浏览器约 ${grace} 秒后释放到上游的连接（端口保留）。`
+            : '代理运行在 DSH 进程内。启用中的环境随 DSH 启动或保存后立即监听；空闲超时（可设为 0 关闭）自动释放端口。'),
+        // 运行策略：端口常驻（URL 永远可用）与空闲回收二选一
+        h('div', { className: 'envpx-row' },
+          h('label', { className: 'envpx-check' },
+            h('input', {
+              type: 'checkbox', checked: keepListening,
+              onChange: (e) => setPolicy({ keepListening: e.target.checked }),
+            }), '端口常驻（URL 永远可用，关浏览器只释放上游连接）'),
+          keepListening
+            ? h('span', { className: 'envpx-hint' }, '释放宽限')
+            : null,
+          keepListening
+            ? h('input', {
+                className: 'envpx-input', style: { width: '58px' }, title: '关闭浏览器后等待多少秒释放上游连接',
+                value: String(grace),
+                onChange: (e) => {
+                  const v = e.target.value.replace(/[^\d]/g, '')
+                  setState((s) => ({ ...s, config: { ...s.config, graceSeconds: v } }))
+                },
+                onBlur: () => {
+                  const n = Number(grace)
+                  const v = Number.isFinite(n) && n >= 0 ? n : 30
+                  setState((s) => ({ ...s, config: { ...s.config, graceSeconds: v } }))
+                  act('policy', () => post('/api/policy', { graceSeconds: v }), '释放宽限已更新')
+                },
+              })
+            : null,
+          keepListening ? h('span', { className: 'envpx-hint' }, '秒') : null),
         h('div', { className: 'envpx-hint' },
           '控制端口与令牌只影响本页面与 Host 的连接；令牌需与插件数据目录 config.json 的 token 一致。'),
 
@@ -348,7 +379,9 @@ window.__ModuleLoader__.load({
               h('div', { className: 'envpx-row' }, h('span', { className: 'envpx-url' }, env.url)),
               h('div', { className: 'envpx-hint' },
                 '上游 ' + env.upstream + '  ·  Origin ' + env.origin +
-                (env.running ? '  ·  空闲 ' + env.idleSeconds + 's' : '')),
+                (env.running ? '  ·  空闲 ' + env.idleSeconds + 's' : '') +
+                (env.running && env.upstreamConnected === false ? '  ·  上游连接已释放（下次访问自动重连）' : '') +
+                (env.running && env.liveConnections ? '  ·  活动连接 ' + env.liveConnections : '')),
               env.error ? h('div', { className: 'envpx-err' }, env.error) : null,
               env.logs && env.logs.length ? h('div', { className: 'envpx-log' }, env.logs.join('\n')) : null)),
 
@@ -411,11 +444,10 @@ window.__ModuleLoader__.load({
                 type: 'checkbox', checked: draft.stripSecureCookie,
                 onChange: (e) => setDraft({ ...draft, stripSecureCookie: e.target.checked }),
               }), '去掉 Cookie 的 Secure 标记'),
-            h('label', { className: 'envpx-check' },
-              h('input', {
-                type: 'checkbox', checked: draft.autoStart,
-                onChange: (e) => setDraft({ ...draft, autoStart: e.target.checked }),
-              }), 'DSH 启动时自动开启')),
+            // 说明：曾有一个「DSH 启动时自动开启」勾选框，因语义已被
+            // 「启用即监听 / 端口常驻」取代且不产生任何效果，已移除。
+            h('span', { className: 'envpx-hint' },
+              '启用中的环境由上方「端口常驻 / 空闲回收」策略控制启动行为')),
 
           h('div', { className: 'envpx-row' },
             h('button', { className: 'envpx-btn', disabled: busy === 'probe', onClick: doProbe },
