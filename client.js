@@ -48,32 +48,32 @@ window.__ModuleLoader__.load({
     const CSS = `
 .envpx-root{display:flex;flex-direction:column;gap:14px;padding:4px 0 24px;font-size:13px}
 .envpx-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
-.envpx-title{font-size:15px;font-weight:600;color:var(--dsw-alias-text-primary,#1f2328)}
-.envpx-hint{font-size:12px;line-height:1.65;color:var(--dsw-alias-text-secondary,#6b7280)}
+.envpx-title{font-size:15px;font-weight:600;color:var(--dsw-alias-label-primary,#1f2328)}
+.envpx-hint{font-size:12px;line-height:1.65;color:var(--dsw-alias-label-secondary,#6b7280)}
 .envpx-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.envpx-card{border:1px solid var(--dsw-alias-border-default,#e5e7eb);border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:9px}
+.envpx-card{border:1px solid var(--dsw-alias-border-l1,#e5e7eb);border-radius:8px;padding:12px 14px;display:flex;flex-direction:column;gap:9px}
 .envpx-cardtop{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.envpx-name{font-weight:600;font-size:13px;color:var(--dsw-alias-text-primary,#1f2328)}
+.envpx-name{font-weight:600;font-size:13px;color:var(--dsw-alias-label-primary,#1f2328)}
 .envpx-badge{font-size:11px;padding:1px 7px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
-.envpx-badge.on{color:var(--dsw-alias-tone-success-text,#0a7d33);background:var(--dsw-alias-tone-success-bg,#e8f7ee);border-color:var(--dsw-alias-tone-success-border,#b7e3c8)}
-.envpx-badge.off{color:var(--dsw-alias-text-secondary,#6b7280);background:var(--dsw-alias-bg-muted,#f3f4f6);border-color:var(--dsw-alias-border-default,#e5e7eb)}
-.envpx-badge.err{color:var(--dsw-alias-tone-danger-text,#b42318);background:var(--dsw-alias-tone-danger-bg,#fef3f2);border-color:var(--dsw-alias-tone-danger-border,#fecdc9)}
-.envpx-url{font-family:var(--dsw-font-family-mono,ui-monospace,monospace);font-size:12px;background:var(--dsw-alias-bg-muted,#f3f4f6);border-radius:5px;padding:4px 8px;user-select:all}
-.envpx-btn{font-size:12px;padding:4px 11px;border-radius:6px;border:1px solid var(--dsw-alias-border-default,#d0d5dd);background:var(--dsw-alias-bg-elevated,#fff);color:var(--dsw-alias-text-primary,#1f2328);cursor:pointer;line-height:1.5;font-family:inherit}
-.envpx-btn:hover{background:var(--dsw-alias-bg-muted,#f3f4f6)}
+.envpx-badge.on{color:var(--dsw-alias-state-success-primary,#0a7d33);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#0a7d33) 12%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary,#0a7d33) 30%,transparent)}
+.envpx-badge.off{color:var(--dsw-alias-label-secondary,#6b7280);background:var(--dsw-alias-bg-layer-2,#f3f4f6);border-color:var(--dsw-alias-border-l1,#e5e7eb)}
+.envpx-badge.err{color:var(--dsw-alias-state-error-primary,#b42318);background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#b42318) 10%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#b42318) 30%,transparent)}
+.envpx-url{font-family:var(--dsw-font-markdown-code-font-family,ui-monospace,monospace);font-size:12px;background:var(--dsw-alias-bg-layer-2,#f3f4f6);border-radius:5px;padding:4px 8px;user-select:all}
+.envpx-btn{font-size:12px;padding:4px 11px;border-radius:6px;border:1px solid var(--dsw-alias-border-l1,#d0d5dd);background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);cursor:pointer;line-height:1.5;font-family:inherit}
+.envpx-btn:hover{background:var(--dsw-alias-bg-layer-2,#f3f4f6)}
 .envpx-btn:disabled{opacity:.5;cursor:default}
-.envpx-btn.primary{background:var(--dsw-alias-brand-bg,#2563eb);border-color:var(--dsw-alias-brand-bg,#2563eb);color:#fff}
+.envpx-btn.primary{background:var(--dsw-alias-brand-primary,#2563eb);border-color:var(--dsw-alias-brand-primary,#2563eb);color:#fff}
 .envpx-btn.primary:hover{filter:brightness(1.06)}
-.envpx-btn.danger{color:var(--dsw-alias-tone-danger-text,#b42318);border-color:var(--dsw-alias-tone-danger-border,#fecdc9)}
+.envpx-btn.danger{color:var(--dsw-alias-state-error-primary,#b42318);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#b42318) 30%,transparent)}
 .envpx-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 .envpx-field{display:flex;flex-direction:column;gap:4px;min-width:0}
-.envpx-label{font-size:11px;color:var(--dsw-alias-text-secondary,#6b7280)}
-.envpx-input,.envpx-select{font-size:12px;padding:5px 8px;border-radius:6px;border:1px solid var(--dsw-alias-border-default,#d0d5dd);background:var(--dsw-alias-bg-elevated,#fff);color:var(--dsw-alias-text-primary,#1f2328);width:100%;box-sizing:border-box;font-family:inherit}
-.envpx-input:focus,.envpx-select:focus{outline:2px solid var(--dsw-alias-brand-border,#93b4f8);outline-offset:-1px}
-.envpx-log{font-family:var(--dsw-font-family-mono,ui-monospace,monospace);font-size:11px;line-height:1.55;color:var(--dsw-alias-text-secondary,#6b7280);background:var(--dsw-alias-bg-muted,#f3f4f6);border-radius:6px;padding:8px 10px;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-all}
-.envpx-err{font-size:12px;color:var(--dsw-alias-tone-danger-text,#b42318)}
-.envpx-ok{font-size:12px;color:var(--dsw-alias-tone-success-text,#0a7d33)}
-.envpx-check{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--dsw-alias-text-secondary,#6b7280);cursor:pointer}
+.envpx-label{font-size:11px;color:var(--dsw-alias-label-secondary,#6b7280)}
+.envpx-input,.envpx-select{font-size:12px;padding:5px 8px;border-radius:6px;border:1px solid var(--dsw-alias-border-l1,#d0d5dd);background:var(--dsw-alias-bg-layer-1,#fff);color:var(--dsw-alias-label-primary,#1f2328);width:100%;box-sizing:border-box;font-family:inherit}
+.envpx-input:focus,.envpx-select:focus{outline:2px solid var(--dsw-focus-ring-color,#93b4f8);outline-offset:-1px}
+.envpx-log{font-family:var(--dsw-font-markdown-code-font-family,ui-monospace,monospace);font-size:11px;line-height:1.55;color:var(--dsw-alias-label-secondary,#6b7280);background:var(--dsw-alias-bg-layer-2,#f3f4f6);border-radius:6px;padding:8px 10px;max-height:140px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+.envpx-err{font-size:12px;color:var(--dsw-alias-state-error-primary,#b42318)}
+.envpx-ok{font-size:12px;color:var(--dsw-alias-state-success-primary,#0a7d33)}
+.envpx-check{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--dsw-alias-label-secondary,#6b7280);cursor:pointer}
 `
 
     function Field(props) {
